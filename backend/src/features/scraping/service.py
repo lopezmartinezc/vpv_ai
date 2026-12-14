@@ -808,12 +808,12 @@ class ScrapingService:
             # The cause goes in the message: it is the only line the panel
             # shows for this run, and without it a fetch failure reads as a
             # bare "errores=1".
-            cause = f" — {'; '.join(errs)}" if errs else ""
+            error_suffix = f" — {'; '.join(errs)}" if errs else ""
             await ScrapingLogRepository.write_log(
                 _make_log(
                     None,
                     "ok" if errors == 0 else "warning",
-                    f"Fin [match_page]: procesados={processed}, errores={errors}{cause}",
+                    f"Fin [match_page]: procesados={processed}, errores={errors}{error_suffix}",
                 )
             )
             # The player-page branch below runs aggregate_matchday at
