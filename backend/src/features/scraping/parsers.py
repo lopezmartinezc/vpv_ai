@@ -1206,42 +1206,53 @@ def _picas_count(picas_td: Tag | None) -> int:
     return len(picas_td.find_all("img", class_="pica"))
 
 
-def _parse_desglose_counts(desglose_row: Tag) -> dict[str, int]:
-    """Pull raw stat counts from the first column of the desglose row.
+# Fantasy systems whose desglose vocabulary does not match ours. LaLiga
+# Fantasy splits assists into "Asistencias de gol" / "Asistencias sin gol"
+# (the latter is a key pass, not an assist), names penalties won
+# "Penaltis provocados", and counts penalty goals under plain "Goles" —
+# reading it would drop assists and count a penalty twice.
+_DESGLOSE_SYSTEMS_IGNORED: frozenset[str] = frozenset({"laliga-fantasy"})
 
-    The desglose row has 12 `<div class="desg ...">` blocks, one per
-    fantasy system. Raw COUNTS are identical across systems (only the
-    points differ), so we read whichever block has the most stats
-    (futbolfantasy-rpg is usually the richest).
+
+def _parse_estadistica(text: str) -> tuple[str, int] | None:
+    """Read one desglose entry as ``(stat name, count)``.
+
+    Forms we accept:
+      "2  Paradas → 6 p"           → ("Paradas", 2)
+      "Portería a cero → 6 p"      → ("Portería a cero", 1)  (boolean event)
+      "92%  Precisión pases → 4 p" → None (percent stats are not in our model)
     """
     import re as _re
 
-    best_block: Tag | None = None
-    best_count = -1
-    for div in desglose_row.find_all("div", class_="desg"):
-        stats_count = len(div.find_all("div", class_="estadistica"))
-        if stats_count > best_count:
-            best_count = stats_count
-            best_block = div
+    m = _re.match(r"^(\d+)\s+(.+?)\s+(?:→\s+)?(-?[\d.]+)\s*p\s*$", text)
+    if m:
+        return m.group(2).strip(), int(m.group(1))
+    m_bool = _re.match(r"^([A-ZÁÉÍÓÚa-záéíóú][^\d]+?)\s+(?:→\s+)?(-?[\d.]+)\s*p\s*$", text)
+    if m_bool:
+        return m_bool.group(1).strip(), 1
+    return None
+
+
+def _parse_desglose_counts(desglose_row: Tag) -> dict[str, int]:
+    """Pull raw stat counts from the desglose row.
+
+    The desglose row has one `<div class="desg {system}">` block per
+    fantasy system, and each block lists only the stats that system
+    scores. Raw COUNTS are the same across systems, so we merge every
+    block (largest count per stat name) instead of trusting a single
+    one: the block with the most entries is often LaLiga Fantasy's,
+    which has no plain "Asistencias" entry at all.
+    """
     counts: dict[str, int] = {}
-    if best_block is None:
-        return counts
-    for est in best_block.find_all("div", class_="estadistica"):
-        text = est.get_text(" ", strip=True)
-        # Forms we accept:
-        #   "2  Paradas → 6 p"       → count=2 name="Paradas"
-        #   "Portería a cero → 6 p"  → count=1 name="Portería a cero" (boolean event)
-        #   "92%  Precisión pases → 4 p" → discarded (percent stats not in our model)
-        m = _re.match(r"^(\d+)\s+(.+?)\s+(?:→\s+)?(-?[\d.]+)\s*p\s*$", text)
-        if m:
-            count = int(m.group(1))
-            name = m.group(2).strip()
-            counts[name] = count
+    for div in desglose_row.find_all("div", class_="desg"):
+        classes: list[str] = list(div.get("class") or [])
+        if any(c in _DESGLOSE_SYSTEMS_IGNORED for c in classes):
             continue
-        m_bool = _re.match(r"^([A-ZÁÉÍÓÚa-záéíóú][^\d]+?)\s+(?:→\s+)?(-?[\d.]+)\s*p\s*$", text)
-        if m_bool:
-            name = m_bool.group(1).strip()
-            counts[name] = 1
+        for est in div.find_all("div", class_="estadistica"):
+            parsed = _parse_estadistica(est.get_text(" ", strip=True))
+            if parsed is not None:
+                name, count = parsed
+                counts[name] = max(count, counts.get(name, 0))
     return counts
 
 
